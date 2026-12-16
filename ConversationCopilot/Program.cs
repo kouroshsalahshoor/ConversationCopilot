@@ -48,6 +48,14 @@ builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSe
 builder.Services.AddSingleton<WhisperService>();
 builder.Services.AddScoped<ConversationSession>();
 
+
+builder.Services.AddHttpClient<OllamaService>(client =>
+{
+    client.BaseAddress = new Uri("http://localhost:11434/");
+    client.Timeout = TimeSpan.FromSeconds(45);
+});
+
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.

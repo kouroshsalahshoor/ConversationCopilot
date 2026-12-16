@@ -3,6 +3,7 @@
 @inject WhisperService Whisper
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
+@inject OllamaService Ollama
 @implements IAsyncDisposable
 
 <PageTitle>Live – @Session.ConversationType</PageTitle>
@@ -203,6 +204,34 @@
 
                     statusMessage = "Lyssnar";
                     await InvokeAsync(StateHasChanged);
+
+                    // Skicka texten till Ollama för analys
+                    statusMessage = "Analyserar samtalet...";
+                    await InvokeAsync(StateHasChanged);
+
+                    // Skapa kontext från användarens mål
+                    var goals = Session.Goals.Select(g =>
+                        $"{(g.IsCompleted ? "[Uppnått]" : "[Ej uppnått]")} {g.Text}"
+                    ).ToList();
+
+                    // Be Ollama analysera senaste transkriptionen
+                    var suggestions = await Ollama.GetSuggestionsAsync(
+                        text,
+                        goals,
+                        Session.ConversationType,
+                        token);
+
+                    // Uppdatera förslagen
+                    Session.CurrentSuggestions.Clear();
+
+                    foreach (var suggestion in suggestions.Take(3))
+                    {
+                        Session.CurrentSuggestions.Add(suggestion);
+                    }
+
+                    statusMessage = "Lyssnar";
+                    await InvokeAsync(StateHasChanged);
+
                 }
                 else
                 {

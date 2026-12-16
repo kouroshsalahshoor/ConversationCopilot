@@ -21,7 +21,7 @@ public class WhisperService : IAsyncDisposable
         if (!File.Exists(_modelPath))
         {
             throw new FileNotFoundException(
-                $"Whisper-modellen saknas. Lägg ggml-base.bin i mappen Models/. Sökväg: {_modelPath}");
+                $"Whisper-modellen saknas. Lägg ggml-small-q8_0.bin i mappen WhisperModels/. Sökväg: {_modelPath}");
         }
 
         var factory = WhisperFactory.FromPath(_modelPath);
@@ -31,7 +31,7 @@ public class WhisperService : IAsyncDisposable
             .WithThreads(4)               // bra för de flesta i7
             .Build();
 
-        _logger.LogInformation("Whisper initialiserad med ggml-base");
+        _logger.LogInformation("Whisper initialiserad med ggml-small-q8_0");
     }
 
     public async Task<string> TranscribeAsync(Stream audioStream)
