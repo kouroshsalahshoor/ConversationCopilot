@@ -1,5 +1,227 @@
-﻿<h3>Live</h3>
+﻿@page "/live"
+@inject ConversationSession Session
+@inject WhisperService Whisper
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@implements IAsyncDisposable
+
+<PageTitle>Live – @Session.ConversationType</PageTitle>
+
+<div class="container-fluid p-3">
+    <!-- Topbar -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h4 class="mb-0">@Session.ConversationType</h4>
+            <small class="@(Session.IsListening ? "text-success" : "text-muted")">
+                @(Session.IsListening ? "● Lyssnar..." : "Redo")
+            </small>
+        </div>
+        <div>
+            <button class="btn @(Session.IsListening ? "btn-warning" : "btn-success") me-2"
+                    @onclick="ToggleListening" disabled="@isBusy">
+                @(Session.IsListening ? "Stoppa lyssning" : "Starta lyssning")
+            </button>
+            <button class="btn btn-danger" @onclick="EndConversation">Avsluta</button>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <!-- Vänster: Förslag -->
+        <div class="col-lg-8">
+            <div class="card h-100">
+                <div class="card-header fw-semibold">Förslag (max 3)</div>
+                <div class="card-body">
+                    @if (Session.CurrentSuggestions.Any())
+                    {
+                        <div class="d-grid gap-3">
+                            @foreach (var suggestion in Session.CurrentSuggestions.Take(3))
+                            {
+                                <div class="p-3 border rounded bg-light fs-5">
+                                    @suggestion
+                                </div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="text-muted mb-0">
+                            Inga förslag ännu. När vi kopplar in Ollama dyker de upp här.
+                        </p>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- Höger: Checklista -->
+        <div class="col-lg-4">
+            <div class="card h-100">
+                <div class="card-header fw-semibold">Dina mål</div>
+                <div class="card-body">
+                    @if (Session.Goals.Any())
+                    {
+                        <ul class="list-group list-group-flush">
+                            @foreach (var goal in Session.Goals)
+                            {
+                                <li class="list-group-item px-0 d-flex align-items-center">
+                                    <input type="checkbox" class="form-check-input me-2" @bind="goal.IsCompleted" />
+                                    <span class="@(goal.IsCompleted ? "text-decoration-line-through text-muted" : "")">
+                                        @goal.Text
+                                    </span>
+                                </li>
+                            }
+                        </ul>
+                    }
+                    else
+                    {
+                        <p class="text-muted small mb-0">Inga mål angivna</p>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Transkript -->
+    <div class="card mt-3">
+        <div class="card-header d-flex justify-content-between">
+            <span>Senaste transkription</span>
+            <small class="text-muted">@statusMessage</small>
+        </div>
+        <div class="card-body" style="max-height: 220px; overflow-y: auto;">
+            @if (Session.TranscriptSegments.Any())
+            {
+                @foreach (var segment in Session.TranscriptSegments.TakeLast(12))
+                {
+                    <div class="small mb-1">@segment</div>
+                }
+            }
+            else
+            {
+                <span class="text-muted">Väntar på ljud...</span>
+            }
+        </div>
+    </div>
+</div>
 
 @code {
+    private CancellationTokenSource? _cts;
+    private bool isBusy = false;
+    private string statusMessage = "";
 
+    private async Task ToggleListening()
+    {
+        if (Session.IsListening)
+            await StopListening();
+        else
+            await StartListening();
+    }
+
+    private async Task StartListening()
+    {
+        try
+        {
+            isBusy = true;
+            statusMessage = "Startar mikrofon...";
+            StateHasChanged();
+
+            await JS.InvokeAsync<bool>("audioRecorder.start");
+            Session.IsListening = true;
+            statusMessage = "Lyssnar";
+
+            _cts = new CancellationTokenSource();
+            _ = ListenLoop(_cts.Token);
+        }
+        catch (Exception ex)
+        {
+            statusMessage = "Kunde inte starta: " + ex.Message;
+            Session.IsListening = false;
+        }
+        finally
+        {
+            isBusy = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task StopListening()
+    {
+        try
+        {
+            _cts?.Cancel();
+            await JS.InvokeVoidAsync("audioRecorder.stop");
+        }
+        catch { }
+        finally
+        {
+            Session.IsListening = false;
+            statusMessage = "Stoppad";
+            StateHasChanged();
+        }
+    }
+
+    private async Task ListenLoop(CancellationToken token)
+    {
+        // Vänta lite så vi får tillräckligt med ljud första gången
+        await Task.Delay(3000, token);
+
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                var base64 = await JS.InvokeAsync<string?>("audioRecorder.getCurrentChunk");
+
+                if (string.IsNullOrWhiteSpace(base64))
+                {
+                    await Task.Delay(1500, token);
+                    continue;
+                }
+
+                var bytes = Convert.FromBase64String(base64);
+                if (bytes.Length < 10000) // för lite ljud
+                {
+                    await Task.Delay(1000, token);
+                    continue;
+                }
+
+                using var stream = new MemoryStream(bytes);
+                var text = await Whisper.TranscribeAsync(stream);
+
+                if (!string.IsNullOrWhiteSpace(text) && text.Length > 2)
+                {
+                    var entry = $"[{DateTime.Now:HH:mm:ss}] {text.Trim()}";
+                    Session.TranscriptSegments.Add(entry);
+
+                    // Begränsa historiken så den inte växer för evigt
+                    if (Session.TranscriptSegments.Count > 40)
+                        Session.TranscriptSegments.RemoveAt(0);
+
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                statusMessage = "Fel: " + ex.Message;
+                await InvokeAsync(StateHasChanged);
+                await Task.Delay(3000, token);
+            }
+
+            // Hur ofta vi försöker transkribera (justera senare)
+            await Task.Delay(2500, token);
+        }
+    }
+
+    private async Task EndConversation()
+    {
+        await StopListening();
+        Navigation.NavigateTo("/");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopListening();
+        await Whisper.DisposeAsync();
+    }
 }

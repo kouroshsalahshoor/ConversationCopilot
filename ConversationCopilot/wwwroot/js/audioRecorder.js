@@ -1,94 +1,163 @@
 ﻿window.audioRecorder = {
-    mediaRecorder: null,
+    audioContext: null,
+    mediaStream: null,
+    processor: null,
+    source: null,
     audioChunks: [],
-    stream: null,
+    isRecording: false,
+    sampleRate: 16000,
 
     start: async function () {
+        console.log("JS: start() anropad");
+
         try {
-            this.stream = await navigator.mediaDevices.getUserMedia({
+            console.log("JS: Begär mikrofon...");
+            this.mediaStream = await navigator.mediaDevices.getUserMedia({
                 audio: {
+                    channelCount: 1,
                     echoCancellation: true,
-                    noiseSuppression: true,
-                    sampleRate: 16000
+                    noiseSuppression: true
                 }
             });
+            console.log("JS: Fick mediaStream");
 
-            this.mediaRecorder = new MediaRecorder(this.stream, {
-                mimeType: 'audio/webm;codecs=opus'
+            this.audioContext = new (window.AudioContext || window.webkitAudioContext)({
+                sampleRate: 16000
             });
+            console.log("JS: AudioContext skapad, sampleRate =", this.audioContext.sampleRate);
+
+            this.source = this.audioContext.createMediaStreamSource(this.mediaStream);
+            this.processor = this.audioContext.createScriptProcessor(4096, 1, 1);
 
             this.audioChunks = [];
+            this.isRecording = true;
 
-            this.mediaRecorder.ondataavailable = (e) => {
-                if (e.data.size > 0) {
-                    this.audioChunks.push(e.data);
-                }
+            this.processor.onaudioprocess = (e) => {
+                if (!this.isRecording) return;
+                const input = e.inputBuffer.getChannelData(0);
+                this.audioChunks.push(new Float32Array(input));
             };
 
-            // Samla data var 4:e sekund (bra balans för latency vs kvalitet)
-            this.mediaRecorder.start(4000);
+            this.source.connect(this.processor);
+            this.processor.connect(this.audioContext.destination);
+
+            console.log("JS: start() klar");
             return true;
         } catch (err) {
-            console.error("Kunde inte starta mikrofon:", err);
+            console.error("JS: Fel i start():", err);
             throw err;
         }
     },
 
-    // Hämtar nuvarande chunk utan att stoppa inspelningen
+    // Hämtar nuvarande ljud som base64 WAV
     getCurrentChunk: function () {
-        return new Promise((resolve) => {
-            if (!this.mediaRecorder || this.mediaRecorder.state === "inactive") {
-                resolve(null);
-                return;
-            }
+        return new Promise((resolve, reject) => {
+            try {
+                console.log("JS: getCurrentChunk anropad");
+                console.log("JS: isRecording =", this.isRecording);
+                console.log("JS: antal chunks =", this.audioChunks.length);
 
-            // Tvinga fram en dataavailable
-            this.mediaRecorder.requestData();
-
-            // Vänta lite så att eventet hinner komma
-            setTimeout(() => {
-                if (this.audioChunks.length === 0) {
+                if (!this.isRecording || this.audioChunks.length === 0) {
+                    console.log("JS: Ingen data att hämta");
                     resolve(null);
                     return;
                 }
 
-                const blob = new Blob(this.audioChunks, { type: 'audio/webm' });
-                this.audioChunks = []; // rensa för nästa chunk
+                // Samla ihop
+                const chunks = this.audioChunks;
+                this.audioChunks = []; // rensa
 
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    const base64 = reader.result.split(',')[1];
-                    resolve(base64);
-                };
-                reader.readAsDataURL(blob);
-            }, 200);
+                const totalLength = chunks.reduce((sum, c) => sum + c.length, 0);
+                console.log("JS: totalLength samples =", totalLength);
+
+                const merged = new Float32Array(totalLength);
+                let offset = 0;
+                for (const chunk of chunks) {
+                    merged.set(chunk, offset);
+                    offset += chunk.length;
+                }
+
+                console.log("JS: Skapar WAV...");
+                const wavBuffer = this.floatTo16BitWAV(merged, this.sampleRate || 16000);
+                console.log("JS: WAV-storlek =", wavBuffer.byteLength, "bytes");
+
+                const base64 = this.arrayBufferToBase64(wavBuffer);
+                console.log("JS: base64-längd =", base64.length);
+
+                resolve(base64);
+            } catch (err) {
+                console.error("JS: Fel i getCurrentChunk:", err);
+                reject(err);
+            }
         });
     },
 
     stop: function () {
-        return new Promise((resolve) => {
-            if (!this.mediaRecorder) {
-                resolve(null);
-                return;
-            }
+        this.isRecording = false;
 
-            this.mediaRecorder.onstop = () => {
-                const blob = new Blob(this.audioChunks, { type: 'audio/webm' });
-                this.audioChunks = [];
+        if (this.processor) {
+            this.processor.disconnect();
+            this.processor = null;
+        }
+        if (this.source) {
+            this.source.disconnect();
+            this.source = null;
+        }
+        if (this.mediaStream) {
+            this.mediaStream.getTracks().forEach(t => t.stop());
+            this.mediaStream = null;
+        }
+        if (this.audioContext) {
+            this.audioContext.close();
+            this.audioContext = null;
+        }
 
-                if (this.stream) {
-                    this.stream.getTracks().forEach(t => t.stop());
-                }
+        return Promise.resolve(null);
+    },
 
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    const base64 = reader.result.split(',')[1];
-                    resolve(base64);
-                };
-                reader.readAsDataURL(blob);
-            };
+    // --- Hjälpfunktioner ---
 
-            this.mediaRecorder.stop();
-        });
+    floatTo16BitWAV: function (float32Array, sampleRate) {
+        const buffer = new ArrayBuffer(44 + float32Array.length * 2);
+        const view = new DataView(buffer);
+
+        // RIFF header
+        this.writeString(view, 0, 'RIFF');
+        view.setUint32(4, 36 + float32Array.length * 2, true);
+        this.writeString(view, 8, 'WAVE');
+        this.writeString(view, 12, 'fmt ');
+        view.setUint32(16, 16, true);           // chunk size
+        view.setUint16(20, 1, true);            // PCM
+        view.setUint16(22, 1, true);            // mono
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        this.writeString(view, 36, 'data');
+        view.setUint32(40, float32Array.length * 2, true);
+
+        // PCM data
+        let offset = 44;
+        for (let i = 0; i < float32Array.length; i++, offset += 2) {
+            let s = Math.max(-1, Math.min(1, float32Array[i]));
+            view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        }
+
+        return buffer;
+    },
+
+    writeString: function (view, offset, string) {
+        for (let i = 0; i < string.length; i++) {
+            view.setUint8(offset + i, string.charCodeAt(i));
+        }
+    },
+
+    arrayBufferToBase64: function (buffer) {
+        let binary = '';
+        const bytes = new Uint8Array(buffer);
+        for (let i = 0; i < bytes.byteLength; i++) {
+            binary += String.fromCharCode(bytes[i]);
+        }
+        return btoa(binary);
     }
 };

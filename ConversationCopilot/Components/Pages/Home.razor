@@ -1,7 +1,76 @@
 ﻿@page "/"
 
-<PageTitle>Home</PageTitle>
+@inject ConversationSession Session
+@inject NavigationManager Navigation
 
-<h1>Hello, world!</h1>
+<PageTitle>Conversation Copilot</PageTitle>
 
-Welcome to your new app.
+<div class="container py-5" style="max-width: 720px;">
+    <h2 class="mb-4">Vad är det för samtal?</h2>
+
+    <div class="mb-4">
+        <label class="form-label fw-semibold">Samtalstyp</label>
+        <select class="form-select form-select-lg" @bind="selectedType">
+            <option value="">-- Välj typ --</option>
+            <option value="Arbetsintervju">Arbetsintervju</option>
+            <option value="Löneförhandling">Löneförhandling</option>
+            <option value="Myndighetssamtal">Myndighetssamtal</option>
+            <option value="Förhandling">Förhandling / Affär</option>
+            <option value="Nätverkande">Nätverkande / Nytt möte</option>
+            <option value="Annat">Annat (skriv själv)</option>
+        </select>
+    </div>
+
+    @if (selectedType == "Annat")
+    {
+        <div class="mb-4">
+            <input class="form-control form-control-lg" placeholder="Beskriv samtalet..." @bind="customType" />
+        </div>
+    }
+
+    <div class="mb-4">
+        <label class="form-label fw-semibold">Dina mål för samtalet</label>
+        <p class="text-muted small">Skriv ett mål per rad. Appen hjälper dig att styra mot dessa.</p>
+
+        <textarea class="form-control" rows="6" @bind="goalsText"
+                  placeholder="Exempel:
+        Få fram marknadsmässig lön
+        Hemarbete 2 dagar i veckan
+        Tydliggör mitt ansvar"></textarea>
+    </div>
+
+    <button class="btn btn-primary btn-lg w-100" disabled="@(!CanStart)" @onclick="StartConversation">
+        Starta samtal
+    </button>
+</div>
+
+@code {
+    private string selectedType = "";
+    private string customType = "";
+    private string goalsText = @"Berätta om min bakgrund
+Visa att jag är motiverad
+Fråga om nästa steg";
+
+    private bool CanStart =>
+        !string.IsNullOrWhiteSpace(selectedType) &&
+        (selectedType != "Annat" || !string.IsNullOrWhiteSpace(customType));
+
+    private void StartConversation()
+    {
+        Session.ConversationType = selectedType == "Annat" ? customType : selectedType;
+        Session.Goals.Clear();
+
+        var lines = goalsText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var line in lines)
+        {
+            Session.Goals.Add(new GoalItem { Text = line });
+        }
+
+        Session.TranscriptSegments.Clear();
+        Session.CurrentSuggestions.Clear();
+        Session.IsListening = false;
+        Session.StartedAt = DateTime.Now;
+
+        Navigation.NavigateTo("/live");
+    }
+}
