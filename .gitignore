@@ -361,3 +361,20 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Whisper
+ConversationCopilot/WhisperModels/
+**/WhisperModels/
+*.bin
+
+# Ollama cache
+.ollama/
+
+# Inspelningar
+Recordings/
+
+# Transkript
+Transcripts/
+
+# Temp-filer
+Temp/

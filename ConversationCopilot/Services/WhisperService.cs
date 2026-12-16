@@ -10,7 +10,7 @@ public class WhisperService : IAsyncDisposable
 
     public WhisperService(IWebHostEnvironment env, ILogger<WhisperService> logger)
     {
-        _modelPath = Path.Combine(env.ContentRootPath, "WhisperModels", "ggml-base-q8_0.bin");
+        _modelPath = Path.Combine(env.ContentRootPath, "WhisperModels", "ggml-small-q8_0.bin");
         _logger = logger;
     }
 

@@ -160,8 +160,8 @@
 
     private async Task ListenLoop(CancellationToken token)
     {
-        // Vänta lite så vi får tillräckligt med ljud första gången
-        await Task.Delay(3000, token);
+        // Vänta så vi får en bra första bit
+        await Task.Delay(4000, token);
 
         while (!token.IsCancellationRequested)
         {
@@ -171,30 +171,42 @@
 
                 if (string.IsNullOrWhiteSpace(base64))
                 {
-                    await Task.Delay(1500, token);
+                    await Task.Delay(2000, token);
                     continue;
                 }
 
                 var bytes = Convert.FromBase64String(base64);
-                if (bytes.Length < 10000) // för lite ljud
+
+                // För lite ljud → hoppa över
+                if (bytes.Length < 40000)
                 {
-                    await Task.Delay(1000, token);
+                    await Task.Delay(1500, token);
                     continue;
                 }
+
+                statusMessage = "Transkriberar...";
+                await InvokeAsync(StateHasChanged);
 
                 using var stream = new MemoryStream(bytes);
                 var text = await Whisper.TranscribeAsync(stream);
 
-                if (!string.IsNullOrWhiteSpace(text) && text.Length > 2)
+                text = CleanTranscript(text);
+
+                if (!string.IsNullOrWhiteSpace(text))
                 {
-                    var entry = $"[{DateTime.Now:HH:mm:ss}] {text.Trim()}";
+                    var entry = $"[{DateTime.Now:HH:mm:ss}] {text}";
                     Session.TranscriptSegments.Add(entry);
 
-                    // Begränsa historiken så den inte växer för evigt
-                    if (Session.TranscriptSegments.Count > 40)
+                    // Begränsa historik
+                    if (Session.TranscriptSegments.Count > 30)
                         Session.TranscriptSegments.RemoveAt(0);
 
+                    statusMessage = "Lyssnar";
                     await InvokeAsync(StateHasChanged);
+                }
+                else
+                {
+                    statusMessage = "Lyssnar";
                 }
             }
             catch (OperationCanceledException)
@@ -205,12 +217,33 @@
             {
                 statusMessage = "Fel: " + ex.Message;
                 await InvokeAsync(StateHasChanged);
-                await Task.Delay(3000, token);
+                await Task.Delay(4000, token);
             }
 
-            // Hur ofta vi försöker transkribera (justera senare)
-            await Task.Delay(2500, token);
+            // Längre intervall = bättre kvalitet (balans mellan snabbhet och sammanhang)
+            await Task.Delay(5000, token);
         }
+    }
+
+    private string CleanTranscript(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return "";
+
+        text = text.Trim();
+
+        // Ta bort vanligt skräp
+        var junk = new[] { "äh", "eh", "mm", "uhm", "um", "...", "tack för att du tittar", "undertexter" };
+
+        var lower = text.ToLowerInvariant();
+        if (junk.Any(j => lower == j || lower.StartsWith(j + " ") || lower.EndsWith(" " + j)))
+            return "";
+
+        // För korta resultat är oftast meningslösa
+        if (text.Length < 6)
+            return "";
+
+        return text;
     }
 
     private async Task EndConversation()
