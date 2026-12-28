@@ -1,5 +1,4 @@
-﻿
-using System.Net.Http.Json;
+﻿using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -21,91 +20,137 @@ public class OllamaService
     }
 
     public async Task<List<string>> GetSuggestionsAsync(
-        string latestTranscript,
+        IEnumerable<string> recentTranscript,
         IEnumerable<string> goals,
-        string conversationType,
-        string userRole,
+        string userBackground,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(latestTranscript))
+        var transcriptText = string.Join(
+            "\n",
+            recentTranscript.TakeLast(8));
+
+        if (string.IsNullOrWhiteSpace(transcriptText))
             return [];
 
         var goalsText = string.Join(
             "\n",
             goals.Select(g => "- " + g));
 
-
         var systemPrompt = """
-    Du är ConversationCopilot. Du hjälper ENDAST användaren.
+        Du är ConversationCopilot, en diskret AI-assistent
+        som hjälper EN person under en arbetsintervju.
 
-    ABSOLUT REGEL:
-    Alla förslag måste vara formulerade ur användarens perspektiv.
-    Du får aldrig ge råd, repliker eller frågor som motparten
-    kan använda.
+        ANVÄNDARENS ROLL:
+        Användaren är alltid kandidaten som blir intervjuad.
+        Du hjälper endast kandidaten, aldrig intervjuaren.
 
-    Användarens roll avgör vem du hjälper.
-    Motpartens yttranden är endast information som du ska analysera.
+        VIKTIGT OM LJUD OCH TRANSKRIPTION:
+        Transkriptionen kan innehålla både intervjuarens och
+        kandidatens tal. Du vet inte säkert vem som talar.
 
-    Exempel:
-    Om användaren är kandidaten i en arbetsintervju:
-    - Föreslå möjliga svar som kandidaten själv kan ge.
-    - Föreslå frågor som kandidaten själv kan ställa.
-    - Föreslå aldrig intervjufrågor.
-    - Föreslå aldrig hur intervjuaren ska agera eller svara.
+        Du måste därför analysera sammanhanget innan du föreslår något.
 
-    Om användaren är intervjuaren:
-    - Föreslå frågor som intervjuaren själv kan ställa.
-    - Föreslå uppföljningar och relevanta kommentarer.
-    - Föreslå aldrig vad kandidaten ska svara.
+        Om intervjuaren verkar ha ställt en fråga till kandidaten:
+        - Hjälp kandidaten att formulera ett möjligt svar.
+        - Använd kandidatens faktiska bakgrund.
+        - Föreslå ett konkret och naturligt svar.
 
-    Regler:
-    1. Ge maximalt 3 korta och naturliga förslag.
-    2. Svara alltid på svenska.
-    3. Hitta inte på fakta.
-    4. Upprepa inte sådant som redan sagts.
-    5. Var tyst om inget användbart behöver sägas.
-    6. Välj antingen möjliga repliker ELLER frågor i samma svar.
-    7. Var konstruktiv och professionell.
-    8. Om du är osäker på vad användaren själv kan säga eller fråga,
-       returnera en tom lista.
-    9. Varje förslag ska kunna användas direkt av användaren.
+        Om kandidaten verkar tala:
+        - Avbryt inte med nya svarsförslag.
+        - Ge normalt inga förslag medan kandidaten redan svarar.
 
-    Returnera ENDAST giltig JSON:
-    {
-        "suggestions": []
-    }
-    """;
+        Om det är oklart vem som talar:
+        - Gissa inte.
+        - Returnera en tom lista.
 
+        OM KANDIDATENS BAKGRUND:
+        - Hitta aldrig på erfarenheter, kompetenser eller resultat.
+        - Påstå aldrig att kandidaten har gjort något som inte finns
+          i den angivna bakgrunden.
+        - Om information saknas, föreslå en struktur för svaret
+          i stället för att hitta på ett exempel.
+        - Hjälp kandidaten att uttrycka sig naturligt och trovärdigt.
+
+        REGLER:
+        1. Svara alltid på svenska.
+        2. Ge maximalt 3 korta förslag.
+        3. Var tyst när inget användbart behöver sägas.
+        4. Upprepa inte tidigare förslag.
+        5. Förslagen ska vara direkt användbara av kandidaten.
+        6. Ge inte intervjufrågor som intervjuaren kan ställa.
+        7. Ge inte råd till intervjuaren.
+        8. Föreslå inte frågor till kandidaten.
+        9. Var konstruktiv, professionell och naturlig.
+        10. Prioritera kvalitet framför antal förslag.
+
+        EXEMPEL:
+        Intervjuaren säger:
+        "Berätta om dina styrkor."
+
+        Bra förslag:
+        - Välj en eller två styrkor som du verkligen har.
+        - Beskriv ett konkret exempel från ditt arbete.
+        - Förklara hur styrkorna kan bidra i den här rollen.
+
+        Dåligt förslag:
+        - Jag är en mycket erfaren ledare med tio års erfarenhet.
+          (Detta är påhittad information.)
+
+        Returnera ENDAST giltig JSON enligt formatet.
+        Om du är osäker ska suggestions vara en tom lista.
+        """;
 
         var userPrompt = $"""
-    SAMTALSTYP:
-    {conversationType}
+        SAMTALSTYP:
+        Arbetsintervju
 
-    ANVÄNDARENS ROLL:
-    {userRole}
+        ANVÄNDARENS ROLL:
+        Kandidat
 
-    ANVÄNDARENS MÅL:
-    {goalsText}
+        ANVÄNDARENS MÅL:
+        {goalsText}
 
-    SENASTE TRANSKRIPTION:
-    {latestTranscript}
+        KANDIDATENS BAKGRUND:
+        {userBackground}
 
-    Analysera situationen ur användarens perspektiv.
-    Föreslå vad användaren själv lämpligen kan säga eller fråga just nu.
-    Hjälp inte motparten.
-    """;
+        SENASTE SAMTALSHISTORIK:
+        {transcriptText}
+
+        Uppgift:
+        Analysera samtalshistoriken.
+        Avgör om intervjuaren sannolikt har ställt en fråga
+        som kandidaten behöver hjälp att besvara.
+
+        Om kandidaten redan talar, om sammanhanget är oklart
+        eller om inget användbart förslag behövs:
+        returnera en tom lista.
+
+        Annars ge korta, relevanta och trovärdiga förslag
+        som hjälper kandidaten att svara.
+        """;
 
         var request = new
         {
             model = Model,
+
             messages = new[]
             {
-                new { role = "system", content = systemPrompt },
-                new { role = "user", content = userPrompt }
+                new
+                {
+                    role = "system",
+                    content = systemPrompt
+                },
+                new
+                {
+                    role = "user",
+                    content = userPrompt
+                }
             },
+
             stream = false,
             think = false,
             keep_alive = "10m",
+
             format = new
             {
                 type = "object",
@@ -114,16 +159,20 @@ public class OllamaService
                     suggestions = new
                     {
                         type = "array",
-                        items = new { type = "string" },
+                        items = new
+                        {
+                            type = "string"
+                        },
                         maxItems = 3
                     }
                 },
                 required = new[] { "suggestions" }
             },
+
             options = new
             {
-                temperature = 0.2,
-                num_predict = 160
+                temperature = 0.1,
+                num_predict = 180
             }
         };
 
@@ -143,19 +192,32 @@ public class OllamaService
         if (string.IsNullOrWhiteSpace(content))
             return [];
 
-        using var document = JsonDocument.Parse(content);
+        try
+        {
+            using var document = JsonDocument.Parse(content);
 
-        if (!document.RootElement.TryGetProperty(
+            if (!document.RootElement.TryGetProperty(
                 "suggestions", out var suggestions))
-            return [];
+            {
+                return [];
+            }
 
-        return suggestions
-            .EnumerateArray()
-            .Where(x => x.ValueKind == JsonValueKind.String)
-            .Select(x => x.GetString()?.Trim() ?? "")
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Take(3)
-            .ToList();
+            return suggestions
+                .EnumerateArray()
+                .Where(x => x.ValueKind == JsonValueKind.String)
+                .Select(x => x.GetString()?.Trim() ?? "")
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Take(3)
+                .ToList();
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Ollama returnerade ogiltig JSON.");
+
+            return [];
+        }
     }
 
     private sealed class OllamaResponse

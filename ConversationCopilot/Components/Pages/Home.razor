@@ -3,87 +3,124 @@
 @inject ConversationSession Session
 @inject NavigationManager Navigation
 
-<PageTitle>Conversation Copilot</PageTitle>
+<PageTitle>ConversationCopilot – Arbetsintervju</PageTitle>
 
-<div class="container py-5" style="max-width: 720px;">
-    <h2 class="mb-4">Vad är det för samtal?</h2>
+<div class="container py-5" style="max-width: 760px;">
 
     <div class="mb-4">
-        <label class="form-label fw-semibold">Samtalstyp</label>
-        <select class="form-select form-select-lg" @bind="selectedType">
-            <option value="">-- Välj typ --</option>
-            <option value="Arbetsintervju">Arbetsintervju</option>
-            <option value="Löneförhandling">Löneförhandling</option>
-            <option value="Myndighetssamtal">Myndighetssamtal</option>
-            <option value="Förhandling">Förhandling / Affär</option>
-            <option value="Nätverkande">Nätverkande / Nytt möte</option>
-            <option value="Annat">Annat (skriv själv)</option>
-        </select>
+        <h2>Förbered din arbetsintervju</h2>
+        <p class="text-muted">
+            ConversationCopilot hjälper dig under intervjun.
+            Du är kandidaten och appen hjälper bara dig.
+        </p>
     </div>
 
-    @if (selectedType == "Annat")
-    {
-        <div class="mb-4">
-            <input class="form-control form-control-lg" placeholder="Beskriv samtalet..." @bind="customType" />
-        </div>
-    }
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <span class="badge bg-success">Arbetsintervju</span>
+                <span class="badge bg-secondary">Din roll: Kandidat</span>
+            </div>
 
-    
+            <h5 class="mb-1">Vad vill du uppnå?</h5>
+            <p class="text-muted small mb-0">
+                Appen använder dina mål för att avgöra vilka förslag
+                som är relevanta under intervjun.
+            </p>
+        </div>
+    </div>
+
     <div class="mb-4">
-        <label class="form-label fw-semibold">Din roll i samtalet</label>
+        <label class="form-label fw-semibold">Dina mål</label>
+
         <p class="text-muted small">
-            Beskriv vilken sida du representerar. Appen ska bara hjälpa dig.
+            Skriv ett mål per rad. Du kan ändra eller lägga till mål.
         </p>
 
-        <input class="form-control form-control-lg"
-               @bind="userRole"
-               placeholder="Exempel: Jag är kandidaten som blir intervjuad" />
+        <textarea class="form-control"
+                  rows="5"
+                  @bind="goalsText"></textarea>
     </div>
-
 
     <div class="mb-4">
-        <label class="form-label fw-semibold">Dina mål för samtalet</label>
-        <p class="text-muted small">Skriv ett mål per rad. Appen hjälper dig att styra mot dessa.</p>
+        <label class="form-label fw-semibold">
+            Din bakgrund och erfarenhet
+        </label>
 
-        <textarea class="form-control" rows="6" @bind="goalsText"
+        <p class="text-muted small">
+            Beskriv kort din kompetens, tidigare erfarenheter,
+            styrkor och relevanta projekt.
+            AI:n ska använda detta för att undvika att hitta på saker.
+        </p>
+
+        <textarea class="form-control"
+                  rows="7"
+                  @bind="backgroundText"
                   placeholder="Exempel:
-        Få fram marknadsmässig lön
-        Hemarbete 2 dagar i veckan
-        Tydliggör mitt ansvar"></textarea>
+
+        Jag har arbetat med programmering och utveckling.
+        Jag har erfarenhet av C#, .NET och Blazor.
+        Jag tycker om problemlösning och att bygga praktiska lösningar.
+
+        Mina styrkor:
+        - Analytisk förmåga
+        - Självständigt arbete
+        - Problemlösning"></textarea>
     </div>
 
-    <button class="btn btn-primary btn-lg w-100" disabled="@(!CanStart)" @onclick="StartConversation">
-        Starta samtal
+    <div class="alert alert-info small">
+        <strong>Integritet:</strong>
+        Informationen används som kontext för den lokala AI-modellen
+        i din applikation.
+    </div>
+
+    <button class="btn btn-primary btn-lg w-100"
+            disabled="@(!CanStart)"
+            @onclick="StartConversation">
+        Starta arbetsintervju
     </button>
+
 </div>
 
 @code {
-    private string selectedType = "";
-    private string customType = "";
-    private string userRole = "";
-    private string goalsText = @"Berätta om min bakgrund
-Visa att jag är motiverad
-Fråga om nästa steg";
+    private string goalsText = """
+    Berätta om min bakgrund och erfarenhet
+    Visa att jag är motiverad
+    Ge konkreta och relevanta svar
+    Ställa genomtänkta frågor
+    Ta reda på nästa steg i rekryteringen
+    """;
+
+    private string backgroundText = "";
 
     private bool CanStart =>
-        !string.IsNullOrWhiteSpace(selectedType) &&
-        !string.IsNullOrWhiteSpace(userRole) &&
-        (selectedType != "Annat" || !string.IsNullOrWhiteSpace(customType));
+        !string.IsNullOrWhiteSpace(goalsText);
 
     private void StartConversation()
     {
-        Session.ConversationType = selectedType == "Annat" ? customType : selectedType;
-        Session.UserRole = userRole.Trim();
+        Session.ConversationType = "Arbetsintervju";
+        Session.UserRole = "Kandidat";
+
+        Session.UserBackground = backgroundText.Trim();
+
         Session.Goals.Clear();
 
-        var lines = goalsText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var lines = goalsText.Split(
+            '\n',
+            StringSplitOptions.RemoveEmptyEntries |
+            StringSplitOptions.TrimEntries);
+
         foreach (var line in lines)
         {
-            Session.Goals.Add(new GoalItem { Text = line });
+            Session.Goals.Add(new GoalItem
+            {
+                Text = line
+            });
         }
 
         Session.TranscriptSegments.Clear();
         Session.CurrentSuggestions.Clear();
+
         Session.IsListening = false;
         Session.StartedAt = DateTime.Now;
 
