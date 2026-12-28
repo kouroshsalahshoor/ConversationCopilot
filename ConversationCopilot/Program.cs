@@ -45,7 +45,7 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
 
 builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
 
-builder.Services.AddSingleton<WhisperService>();
+builder.Services.AddScoped<WhisperService>();
 builder.Services.AddScoped<ConversationSession>();
 
 

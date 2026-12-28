@@ -15,10 +15,7 @@
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
             <h4 class="mb-1">Arbetsintervju</h4>
-
-            <div class="text-muted small">
-                Din roll: Kandidat
-            </div>
+            <div class="text-muted small">Din roll: Kandidat</div>
 
             <div class="small @(Session.IsListening ? "text-success" : "text-muted")">
                 @(Session.IsListening ? "● Lyssnar..." : "Redo")
@@ -33,8 +30,7 @@
                 @(Session.IsListening ? "Stoppa lyssning" : "Starta lyssning")
             </button>
 
-            <button class="btn btn-danger"
-                    @onclick="EndConversation">
+            <button class="btn btn-danger" @onclick="EndConversation">
                 Avsluta
             </button>
         </div>
@@ -45,8 +41,12 @@
         <div class="col-lg-8">
             <div class="card h-100">
 
-                <div class="card-header fw-semibold">
-                    Förslag från ConversationCopilot
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span class="fw-semibold">Förslag från ConversationCopilot</span>
+
+                    <span class="small fw-semibold @analysisStatusClass">
+                        @analysisStatus
+                    </span>
                 </div>
 
                 <div class="card-body">
@@ -54,22 +54,32 @@
                     @if (Session.CurrentSuggestions.Any())
                     {
                         <div class="d-grid gap-2">
-
                             @foreach (var suggestion in Session.CurrentSuggestions.Take(3))
                             {
-                                <div class="p-2 border rounded bg-light fs-6">
+                                <div class="p-3 border rounded bg-light fs-6">
                                     @suggestion
                                 </div>
                             }
-
                         </div>
                     }
                     else
                     {
                         <p class="text-muted small mb-0">
-                            Inga förslag just nu.
-                            ConversationCopilot väntar på ett lämpligt tillfälle att hjälpa dig.
+                            @suggestionMessage
                         </p>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(analysisText))
+                    {
+                        <div class="mt-4 pt-3 border-top">
+                            <div class="text-muted small mb-1">
+                                Samtalsinnehåll som analyseras
+                            </div>
+
+                            <div class="fs-6">
+                                @analysisText
+                            </div>
+                        </div>
                     }
 
                 </div>
@@ -88,11 +98,9 @@
                     @if (Session.Goals.Any())
                     {
                         <ul class="list-group list-group-flush">
-
                             @foreach (var goal in Session.Goals)
                             {
                                 <li class="list-group-item px-0 d-flex align-items-center">
-
                                     <input type="checkbox"
                                            class="form-check-input me-2"
                                            @bind="goal.IsCompleted" />
@@ -100,20 +108,15 @@
                                     <span class="@(goal.IsCompleted
                                           ? "text-decoration-line-through text-muted"
                                           : "text-secondary small")">
-
                                         @goal.Text
-
                                     </span>
                                 </li>
                             }
-
                         </ul>
                     }
                     else
                     {
-                        <p class="text-muted small">
-                            Inga mål angivna.
-                        </p>
+                        <p class="text-muted small">Inga mål angivna.</p>
                     }
 
                 </div>
@@ -178,6 +181,12 @@
     private bool isBusy;
     private string statusMessage = "";
 
+    private string analysisStatus = "Väntar på tal";
+    private string analysisStatusClass = "text-secondary";
+    private string suggestionMessage =
+        "ConversationCopilot väntar på ett lämpligt tillfälle att hjälpa dig.";
+    private string analysisText = "";
+
     private async Task ToggleListening()
     {
         if (Session.IsListening)
@@ -192,6 +201,10 @@
         {
             isBusy = true;
             statusMessage = "Startar mikrofon...";
+            analysisStatus = "Startar";
+            analysisStatusClass = "text-secondary";
+            suggestionMessage = "Väntar på att du ska börja prata.";
+            analysisText = "";
 
             await InvokeAsync(StateHasChanged);
 
@@ -203,6 +216,8 @@
 
             Session.IsListening = true;
             statusMessage = "Lyssnar";
+            analysisStatus = "Lyssnar";
+            analysisStatusClass = "text-success";
 
             _cts?.Dispose();
             _cts = new CancellationTokenSource();
@@ -212,6 +227,8 @@
         catch (Exception ex)
         {
             statusMessage = "Kunde inte starta mikrofonen: " + ex.Message;
+            analysisStatus = "Startfel";
+            analysisStatusClass = "text-danger";
             Session.IsListening = false;
         }
         finally
@@ -226,8 +243,9 @@
         try
         {
             statusMessage = "Stoppar...";
+            analysisStatus = "Stoppar lyssningen";
+            analysisStatusClass = "text-secondary";
 
-            // Stoppa först lyssningsloopen.
             _cts?.Cancel();
 
             if (_listenTask != null)
@@ -244,8 +262,6 @@
                 _listenTask = null;
             }
 
-            // Stoppa inspelningen. JS sparar då även
-            // ett eventuellt pågående yttrande.
             await JS.InvokeVoidAsync("audioRecorder.stop");
 
             // Töm den sista ljudkön.
@@ -265,11 +281,19 @@
         catch (Exception ex)
         {
             statusMessage = "Fel vid stopp: " + ex.Message;
+            analysisStatus = "Fel";
+            analysisStatusClass = "text-danger";
         }
         finally
         {
             Session.IsListening = false;
             statusMessage = "Stoppad";
+
+            if (analysisStatus != "Analysfel")
+            {
+                analysisStatus = "Lyssningen är stoppad";
+                analysisStatusClass = "text-secondary";
+            }
 
             await InvokeAsync(StateHasChanged);
         }
@@ -299,6 +323,8 @@
             catch (Exception ex)
             {
                 statusMessage = "Ljudfel: " + ex.Message;
+                analysisStatus = "Ljudfel";
+                analysisStatusClass = "text-danger";
 
                 await InvokeAsync(StateHasChanged);
 
@@ -313,12 +339,12 @@
     {
         var bytes = Convert.FromBase64String(base64);
 
-        // WAV-filen måste åtminstone innehålla sin header
-        // och några ljuddata. Ingen gammal 40 000-bytegräns.
         if (bytes.Length <= 44)
             return;
 
         statusMessage = "Transkriberar...";
+        analysisStatus = "Transkriberar tal...";
+        analysisStatusClass = "text-primary";
 
         await InvokeAsync(StateHasChanged);
 
@@ -329,7 +355,14 @@
         text = CleanTranscript(text);
 
         if (string.IsNullOrWhiteSpace(text))
+        {
+            statusMessage = "Lyssnar";
+            analysisStatus = "Väntar på tydligare tal";
+            analysisStatusClass = "text-secondary";
+
+            await InvokeAsync(StateHasChanged);
             return;
+        }
 
         // Senaste transkriptionen först.
         var entry = $"[{DateTime.Now:HH:mm:ss}] {text}";
@@ -342,9 +375,18 @@
                 Session.TranscriptSegments.Count - 1);
         }
 
+        analysisText = text;
+
         await InvokeAsync(StateHasChanged);
 
+        // Nu börjar AI-analysen.
         statusMessage = "Analyserar samtalet...";
+        analysisStatus = "Analyserar...";
+        analysisStatusClass = "text-primary";
+        suggestionMessage = "ConversationCopilot försöker förstå samtalet och hitta ett lämpligt svar.";
+
+        // Ta bort gamla förslag så att de inte förväxlas med nya.
+        Session.CurrentSuggestions.Clear();
 
         await InvokeAsync(StateHasChanged);
 
@@ -357,20 +399,49 @@
             .Reverse()
             .ToList();
 
-        var suggestions = await Ollama.GetSuggestionsAsync(
-            recentTranscript,
-            goals,
-            Session.UserBackground,
-            token);
-
-        Session.CurrentSuggestions.Clear();
-
-        foreach (var suggestion in suggestions.Take(3))
+        try
         {
-            Session.CurrentSuggestions.Add(suggestion);
-        }
+            var suggestions = await Ollama.GetSuggestionsAsync(
+                recentTranscript,
+                goals,
+                Session.UserBackground,
+                token);
 
-        statusMessage = "Lyssnar";
+            Session.CurrentSuggestions.Clear();
+
+            foreach (var suggestion in suggestions.Take(3))
+            {
+                Session.CurrentSuggestions.Add(suggestion);
+            }
+
+            if (Session.CurrentSuggestions.Any())
+            {
+                analysisStatus = "Klar – förslag visas";
+                analysisStatusClass = "text-success";
+                suggestionMessage = "";
+            }
+            else
+            {
+                analysisStatus = "Klar – inget förslag";
+                analysisStatusClass = "text-secondary";
+                suggestionMessage =
+                    "Analysen är klar. Inget förslag bedömdes vara tillräckligt relevant just nu.";
+            }
+
+            statusMessage = "Lyssnar";
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            analysisStatus = "Analysfel";
+            analysisStatusClass = "text-danger";
+            statusMessage = "AI-analysen misslyckades";
+            suggestionMessage =
+                "Det gick inte att slutföra analysen: " + ex.Message;
+        }
 
         await InvokeAsync(StateHasChanged);
     }
@@ -413,7 +484,6 @@
     private async Task EndConversation()
     {
         await StopListening();
-
         Navigation.NavigateTo("/");
     }
 
@@ -424,7 +494,6 @@
         _cts?.Dispose();
         _cts = null;
 
-        // Whisper är injicerad via DI.
-        // Vi ska inte själva disponera den här.
+        // Whisper disponeras av DI.
     }
 }
