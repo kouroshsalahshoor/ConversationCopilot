@@ -1,5 +1,8 @@
 ﻿@page "/live"
 
+@using System.Diagnostics
+@using System.Globalization
+
 @inject ConversationSession Session
 @inject WhisperService Whisper
 @inject IJSRuntime JS
@@ -26,7 +29,6 @@
             <button class="btn @(Session.IsListening ? "btn-warning" : "btn-success") me-2"
                     @onclick="ToggleListening"
                     disabled="@isBusy">
-
                 @(Session.IsListening ? "Stoppa lyssning" : "Starta lyssning")
             </button>
 
@@ -57,7 +59,16 @@
                             @foreach (var suggestion in Session.CurrentSuggestions.Take(3))
                             {
                                 <div class="p-3 border rounded bg-light fs-6">
-                                    @suggestion
+                                    <div>@suggestion</div>
+
+                                    @if (Session.SuggestionResponseTimeSeconds.HasValue)
+                                    {
+                                        <div class="text-muted small mt-2">
+                                            AI-svarstid:
+                                            @Session.SuggestionResponseTimeSeconds.Value.ToString("0.0", CultureInfo.CurrentCulture)
+                                            sek
+                                        </div>
+                                    }
                                 </div>
                             }
                         </div>
@@ -183,8 +194,10 @@
 
     private string analysisStatus = "Väntar på tal";
     private string analysisStatusClass = "text-secondary";
+
     private string suggestionMessage =
         "ConversationCopilot väntar på ett lämpligt tillfälle att hjälpa dig.";
+
     private string analysisText = "";
 
     private async Task ToggleListening()
@@ -264,7 +277,6 @@
 
             await JS.InvokeVoidAsync("audioRecorder.stop");
 
-            // Töm den sista ljudkön.
             while (true)
             {
                 var base64 = await JS.InvokeAsync<string?>(
@@ -364,8 +376,10 @@
             return;
         }
 
-        // Senaste transkriptionen först.
-        var entry = $"[{DateTime.Now:HH:mm:ss}] {text}";
+        var timestamp = DateTime.Now;
+
+        // Befintlig lista för gränssnittet.
+        var entry = $"[{timestamp:HH:mm:ss}] {text}";
 
         Session.TranscriptSegments.Insert(0, entry);
 
@@ -375,18 +389,32 @@
                 Session.TranscriptSegments.Count - 1);
         }
 
+        // Ny strukturerad samtalshistorik.
+        var historyEntry = new ConversationSegment
+        {
+            Text = text,
+            Timestamp = timestamp,
+            Speaker = SpeakerType.Unknown,
+            Type = SegmentType.Unknown,
+            IsAnalyzed = false
+        };
+
+        Session.ConversationHistory.Add(historyEntry);
+
         analysisText = text;
 
         await InvokeAsync(StateHasChanged);
 
-        // Nu börjar AI-analysen.
+        // Starta AI-analysen.
         statusMessage = "Analyserar samtalet...";
         analysisStatus = "Analyserar...";
         analysisStatusClass = "text-primary";
-        suggestionMessage = "ConversationCopilot försöker förstå samtalet och hitta ett lämpligt svar.";
 
-        // Ta bort gamla förslag så att de inte förväxlas med nya.
+        suggestionMessage =
+            "ConversationCopilot försöker förstå samtalet och hitta ett lämpligt svar.";
+
         Session.CurrentSuggestions.Clear();
+        Session.SuggestionResponseTimeSeconds = null;
 
         await InvokeAsync(StateHasChanged);
 
@@ -401,11 +429,19 @@
 
         try
         {
+            // Mät endast själva AI-anropet.
+            var stopwatch = Stopwatch.StartNew();
+
             var suggestions = await Ollama.GetSuggestionsAsync(
                 recentTranscript,
                 goals,
                 Session.UserBackground,
                 token);
+
+            stopwatch.Stop();
+
+            Session.SuggestionResponseTimeSeconds =
+                stopwatch.Elapsed.TotalSeconds;
 
             Session.CurrentSuggestions.Clear();
 
@@ -413,6 +449,9 @@
             {
                 Session.CurrentSuggestions.Add(suggestion);
             }
+
+            // Markera historikposten som analyserad.
+            historyEntry.IsAnalyzed = true;
 
             if (Session.CurrentSuggestions.Any())
             {
@@ -424,6 +463,7 @@
             {
                 analysisStatus = "Klar – inget förslag";
                 analysisStatusClass = "text-secondary";
+
                 suggestionMessage =
                     "Analysen är klar. Inget förslag bedömdes vara tillräckligt relevant just nu.";
             }
@@ -439,6 +479,7 @@
             analysisStatus = "Analysfel";
             analysisStatusClass = "text-danger";
             statusMessage = "AI-analysen misslyckades";
+
             suggestionMessage =
                 "Det gick inte att slutföra analysen: " + ex.Message;
         }
