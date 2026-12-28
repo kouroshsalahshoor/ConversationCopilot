@@ -59,19 +59,19 @@
                             @foreach (var suggestion in Session.CurrentSuggestions.Take(3))
                             {
                                 <div class="p-3 border rounded bg-light fs-6">
-                                    <div>@suggestion</div>
-
-                                    @if (Session.SuggestionResponseTimeSeconds.HasValue)
-                                    {
-                                        <div class="text-muted small mt-2">
-                                            AI-svarstid:
-                                            @Session.SuggestionResponseTimeSeconds.Value.ToString("0.0", CultureInfo.CurrentCulture)
-                                            sek
-                                        </div>
-                                    }
+                                    @suggestion
                                 </div>
                             }
                         </div>
+
+                        @if (Session.SuggestionResponseTimeSeconds.HasValue)
+                        {
+                            <div class="text-muted small mt-2 text-end">
+                                AI-svarstid:
+                                @Session.SuggestionResponseTimeSeconds.Value.ToString("0.0", CultureInfo.CurrentCulture)
+                                sek
+                            </div>
+                        }
                     }
                     else
                     {
@@ -432,11 +432,13 @@
             // Mät endast själva AI-anropet.
             var stopwatch = Stopwatch.StartNew();
 
+            
             var suggestions = await Ollama.GetSuggestionsAsync(
-                recentTranscript,
+                Session.ConversationHistory,
                 goals,
                 Session.UserBackground,
                 token);
+
 
             stopwatch.Stop();
 
