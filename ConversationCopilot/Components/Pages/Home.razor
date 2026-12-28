@@ -28,6 +28,19 @@
         </div>
     }
 
+    
+    <div class="mb-4">
+        <label class="form-label fw-semibold">Din roll i samtalet</label>
+        <p class="text-muted small">
+            Beskriv vilken sida du representerar. Appen ska bara hjälpa dig.
+        </p>
+
+        <input class="form-control form-control-lg"
+               @bind="userRole"
+               placeholder="Exempel: Jag är kandidaten som blir intervjuad" />
+    </div>
+
+
     <div class="mb-4">
         <label class="form-label fw-semibold">Dina mål för samtalet</label>
         <p class="text-muted small">Skriv ett mål per rad. Appen hjälper dig att styra mot dessa.</p>
@@ -47,17 +60,20 @@
 @code {
     private string selectedType = "";
     private string customType = "";
+    private string userRole = "";
     private string goalsText = @"Berätta om min bakgrund
 Visa att jag är motiverad
 Fråga om nästa steg";
 
     private bool CanStart =>
         !string.IsNullOrWhiteSpace(selectedType) &&
+        !string.IsNullOrWhiteSpace(userRole) &&
         (selectedType != "Annat" || !string.IsNullOrWhiteSpace(customType));
 
     private void StartConversation()
     {
         Session.ConversationType = selectedType == "Annat" ? customType : selectedType;
+        Session.UserRole = userRole.Trim();
         Session.Goals.Clear();
 
         var lines = goalsText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

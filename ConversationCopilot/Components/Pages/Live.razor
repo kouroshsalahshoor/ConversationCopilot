@@ -13,6 +13,7 @@
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
             <h4 class="mb-0">@Session.ConversationType</h4>
+            <small class="text-muted">Din roll: @Session.UserRole</small>
             <small class="@(Session.IsListening ? "text-success" : "text-muted")">
                 @(Session.IsListening ? "● Lyssnar..." : "Redo")
             </small>
@@ -216,10 +217,11 @@
 
                     // Be Ollama analysera senaste transkriptionen
                     var suggestions = await Ollama.GetSuggestionsAsync(
-                        text,
-                        goals,
-                        Session.ConversationType,
-                        token);
+     text,
+     goals,
+     Session.ConversationType,
+     Session.UserRole,
+     token);
 
                     // Uppdatera förslagen
                     Session.CurrentSuggestions.Clear();

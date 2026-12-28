@@ -10,7 +10,8 @@ public class WhisperService : IAsyncDisposable
 
     public WhisperService(IWebHostEnvironment env, ILogger<WhisperService> logger)
     {
-        _modelPath = Path.Combine(env.ContentRootPath, "WhisperModels", "ggml-small-q8_0.bin");
+        _modelPath = Path.Combine(env.ContentRootPath, "WhisperModels", "ggml-base-q8_0.bin");
+        //_modelPath = Path.Combine(env.ContentRootPath, "WhisperModels", "ggml-small-q8_0.bin");
         _logger = logger;
     }
 
@@ -31,7 +32,8 @@ public class WhisperService : IAsyncDisposable
             .WithThreads(4)               // bra för de flesta i7
             .Build();
 
-        _logger.LogInformation("Whisper initialiserad med ggml-small-q8_0");
+        _logger.LogInformation("Whisper initialiserad med ggml-base-q8_0");
+        //_logger.LogInformation("Whisper initialiserad med ggml-small-q8_0");
     }
 
     public async Task<string> TranscribeAsync(Stream audioStream)
