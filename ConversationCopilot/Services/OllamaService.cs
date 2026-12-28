@@ -233,7 +233,7 @@ Returnera endast giltig JSON.
             options = new
             {
                 temperature = 0.1,
-                num_predict = 180
+                num_predict = 350
             }
         };
 
@@ -263,13 +263,25 @@ Returnera endast giltig JSON.
                 return [];
             }
 
-            return suggestions
+
+            var candidateSuggestions = suggestions
                 .EnumerateArray()
                 .Where(x => x.ValueKind == JsonValueKind.String)
                 .Select(x => x.GetString()?.Trim() ?? "")
                 .Where(x => !string.IsNullOrWhiteSpace(x))
                 .Take(3)
                 .ToList();
+
+            _logger.LogInformation(
+    "AI genererade {Count} förslag: {Suggestions}",
+    candidateSuggestions.Count,
+    JsonSerializer.Serialize(candidateSuggestions));
+
+            return await ValidateSuggestionsAsync(
+                candidateSuggestions,
+                userBackground,
+                cancellationToken);
+
         }
         catch (JsonException ex)
         {
@@ -280,6 +292,150 @@ Returnera endast giltig JSON.
             return [];
         }
     }
+
+
+    private async Task<List<string>> ValidateSuggestionsAsync(
+        List<string> suggestions,
+        string userBackground,
+        CancellationToken cancellationToken)
+    {
+        if (suggestions.Count == 0)
+            return [];
+
+        var systemPrompt = """
+    Du är en strikt faktagranskare.
+
+    Din enda uppgift är att kontrollera om AI-genererade
+    intervjusvar innehåller påståenden som saknar stöd
+    i kandidatens bakgrund.
+
+    REGLER:
+    - Varje konkret erfarenhet måste finnas i bakgrunden.
+    - Varje teknisk metod måste ha stöd i bakgrunden.
+    - Varje resultat och prestation måste ha stöd i bakgrunden.
+    - Dra aldrig slutsatser baserade på vad programmerare
+      vanligtvis gör.
+    - Allmänna kompetenser får inte omvandlas till
+      specifika erfarenheter.
+    - Hypotetiska formuleringar får behållas om de tydligt
+      framgår som hypotetiska.
+    - Om ett förslag innehåller ett obestyrkt påstående
+      ska hela förslaget tas bort.
+    - Ändra inte förslagen. Du ska bara godkänna eller
+      underkänna dem.
+
+    Returnera endast godkända förslag.
+    """;
+
+        var userPrompt = $"""
+    KANDIDATENS BAKGRUND:
+    {userBackground}
+
+    FÖRSLAG SOM SKA GRANSKAS:
+    {JsonSerializer.Serialize(suggestions)}
+
+    Granska varje förslag separat.
+
+    Returnera endast de förslag där samtliga konkreta
+    påståenden har tydligt stöd i kandidatens bakgrund.
+
+    Om du är osäker ska förslaget tas bort.
+    """;
+
+        var request = new
+        {
+            model = Model,
+            messages = new[]
+            {
+            new
+            {
+                role = "system",
+                content = systemPrompt
+            },
+            new
+            {
+                role = "user",
+                content = userPrompt
+            }
+        },
+            stream = false,
+            think = false,
+            keep_alive = "10m",
+            format = new
+            {
+                type = "object",
+                properties = new
+                {
+                    approvedSuggestions = new
+                    {
+                        type = "array",
+                        items = new
+                        {
+                            type = "string"
+                        },
+                        maxItems = 3
+                    }
+                },
+                required = new[] { "approvedSuggestions" }
+            },
+            options = new
+            {
+                temperature = 0.0,
+                num_predict = 350
+            }
+        };
+
+        using var response = await _http.PostAsJsonAsync(
+            "api/chat",
+            request,
+            cancellationToken);
+
+        response.EnsureSuccessStatusCode();
+
+        var result = await response.Content
+            .ReadFromJsonAsync<OllamaResponse>(
+                cancellationToken: cancellationToken);
+
+        var content = result?.Message?.Content;
+
+        if (string.IsNullOrWhiteSpace(content))
+            return [];
+
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+
+            if (!document.RootElement.TryGetProperty(
+                "approvedSuggestions", out var approved))
+            {
+                return [];
+            }
+
+            var approvedList = approved
+    .EnumerateArray()
+    .Where(x => x.ValueKind == JsonValueKind.String)
+    .Select(x => x.GetString()?.Trim() ?? "")
+    .Where(x => !string.IsNullOrWhiteSpace(x))
+    .Take(3)
+    .ToList();
+
+            _logger.LogInformation(
+                "Faktakontrollen godkände {Count} av förslagen: {Suggestions}",
+                approvedList.Count,
+                JsonSerializer.Serialize(approvedList));
+
+            return approvedList;
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Faktakontrollen returnerade ogiltig JSON.");
+
+            return [];
+        }
+    }
+
 
     private sealed class OllamaResponse
     {
