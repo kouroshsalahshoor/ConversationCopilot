@@ -4,7 +4,9 @@ window.audioRecorder = {
     mediaStream: null,
     processor: null,
     source: null,
+    silentGain: null,
 
+    targetSampleRate: 16000,
     sampleRate: 16000,
     isRecording: false,
 
@@ -12,17 +14,22 @@ window.audioRecorder = {
     noiseLevel: 0.003,
     silenceDuration: 900,
     maxUtteranceDuration: 15000,
-    minUtteranceDuration: 600,
+    minUtteranceDuration: 450,
+    preRollDuration: 500,
 
     preRoll: [],
     currentUtterance: [],
     completedUtterances: [],
+
     isSpeaking: false,
     silenceSamples: 0,
     utteranceSamples: 0,
+    droppedUtterances: 0,
 
     start: async function () {
         console.log("AudioRecorder: start");
+
+        await this.stop();
 
         this.mediaStream = await navigator.mediaDevices.getUserMedia({
             audio: {
@@ -35,7 +42,11 @@ window.audioRecorder = {
 
         this.audioContext = new (
             window.AudioContext || window.webkitAudioContext
-        )({ sampleRate: 16000 });
+        )({ sampleRate: this.targetSampleRate });
+
+        if (this.audioContext.state === "suspended") {
+            await this.audioContext.resume();
+        }
 
         this.sampleRate = this.audioContext.sampleRate;
 
@@ -47,6 +58,10 @@ window.audioRecorder = {
             4096, 1, 1
         );
 
+        // Förhindra att mikrofonljudet spelas upp.
+        this.silentGain = this.audioContext.createGain();
+        this.silentGain.gain.value = 0;
+
         this.preRoll = [];
         this.currentUtterance = [];
         this.completedUtterances = [];
@@ -55,6 +70,8 @@ window.audioRecorder = {
         this.silenceSamples = 0;
         this.utteranceSamples = 0;
         this.noiseLevel = 0.003;
+        this.droppedUtterances = 0;
+
         this.isRecording = true;
 
         this.processor.onaudioprocess = (e) => {
@@ -64,30 +81,39 @@ window.audioRecorder = {
             const frame = new Float32Array(input);
 
             let sum = 0;
+
             for (let i = 0; i < frame.length; i++) {
                 sum += frame[i] * frame[i];
             }
 
             const rms = Math.sqrt(sum / frame.length);
 
-            const threshold = Math.max(
-                0.012,
-                this.noiseLevel * 3
+            const startThreshold = Math.max(
+                0.008,
+                this.noiseLevel * 2.5
             );
 
-            const isSpeech = rms > threshold;
+            const continueThreshold = Math.max(
+                0.006,
+                this.noiseLevel * 1.8
+            );
+
+            const isSpeech = this.isSpeaking
+                ? rms > continueThreshold
+                : rms > startThreshold;
 
             if (!this.isSpeaking) {
                 if (!isSpeech) {
-                    // Anpassa bakgrundsnivån när ingen pratar
+                    // Anpassa bakgrundsnivån.
                     this.noiseLevel =
                         this.noiseLevel * 0.95 + rms * 0.05;
 
                     this.preRoll.push(frame);
 
-                    // Behåll cirka 500 ms ljud före talstart
                     const maxFrames = Math.ceil(
-                        this.sampleRate * 0.5 / frame.length
+                        this.sampleRate *
+                        this.preRollDuration / 1000 /
+                        frame.length
                     );
 
                     while (this.preRoll.length > maxFrames) {
@@ -97,10 +123,12 @@ window.audioRecorder = {
                     return;
                 }
 
-                // Tal har börjat
+                // Tal börjar.
                 this.isSpeaking = true;
+
                 this.currentUtterance = [...this.preRoll];
                 this.preRoll = [];
+
                 this.silenceSamples = 0;
                 this.utteranceSamples = 0;
 
@@ -131,10 +159,11 @@ window.audioRecorder = {
         };
 
         this.source.connect(this.processor);
-        this.processor.connect(this.audioContext.destination);
+        this.processor.connect(this.silentGain);
+        this.silentGain.connect(this.audioContext.destination);
 
         console.log(
-            "AudioRecorder ready. Sample rate:",
+            "AudioRecorder ready. Actual sample rate:",
             this.sampleRate
         );
 
@@ -153,6 +182,7 @@ window.audioRecorder = {
             );
 
             const merged = new Float32Array(totalLength);
+
             let offset = 0;
 
             for (const frame of this.currentUtterance) {
@@ -160,25 +190,33 @@ window.audioRecorder = {
                 offset += frame.length;
             }
 
-            const wav = this.floatTo16BitWAV(
+            // Konvertera alltid till 16 kHz.
+            const resampled = this.resample(
                 merged,
-                this.sampleRate
+                this.sampleRate,
+                this.targetSampleRate
             );
 
-            this.completedUtterances.push(
-                this.arrayBufferToBase64(wav)
+            const wav = this.floatTo16BitWAV(
+                resampled,
+                this.targetSampleRate
             );
+
+            const base64 = this.arrayBufferToBase64(wav);
+
+            // Begränsa kön utan att växa obegränsat.
+            if (this.completedUtterances.length >= 8) {
+                this.completedUtterances.shift();
+                this.droppedUtterances++;
+            }
+
+            this.completedUtterances.push(base64);
 
             console.log(
                 "AudioRecorder: Yttrande färdigt:",
                 Math.round(duration),
                 "ms"
             );
-
-            // Begränsa kön
-            if (this.completedUtterances.length > 5) {
-                this.completedUtterances.shift();
-            }
         }
 
         this.currentUtterance = [];
@@ -188,10 +226,38 @@ window.audioRecorder = {
         this.preRoll = [];
     },
 
-    // Returnerar bara färdiga yttranden
-    getCurrentChunk: function () {
-        if (!this.isRecording) return null;
+    // Linjär omsampling till 16 kHz.
+    resample: function (samples, sourceRate, targetRate) {
+        if (sourceRate === targetRate) {
+            return samples;
+        }
 
+        const outputLength = Math.round(
+            samples.length * targetRate / sourceRate
+        );
+
+        const output = new Float32Array(outputLength);
+
+        const ratio = sourceRate / targetRate;
+
+        for (let i = 0; i < outputLength; i++) {
+            const position = i * ratio;
+
+            const index = Math.floor(position);
+            const fraction = position - index;
+
+            const first = samples[index] || 0;
+            const second = samples[index + 1] || 0;
+
+            output[i] = first + (second - first) * fraction;
+        }
+
+        return output;
+    },
+
+    // Hämtar ett färdigt yttrande.
+    // Fungerar även efter stop() så att kön kan tömmas.
+    getCurrentChunk: function () {
         if (this.completedUtterances.length === 0) {
             return null;
         }
@@ -199,11 +265,19 @@ window.audioRecorder = {
         return this.completedUtterances.shift();
     },
 
-    stop: function () {
+    stop: async function () {
+        console.log("AudioRecorder: stop");
+
+        // Spara eventuellt pågående yttrande innan stopp.
+        if (this.isRecording && this.isSpeaking) {
+            this.finishUtterance();
+        }
+
         this.isRecording = false;
 
         if (this.processor) {
             this.processor.disconnect();
+            this.processor.onaudioprocess = null;
             this.processor = null;
         }
 
@@ -212,23 +286,29 @@ window.audioRecorder = {
             this.source = null;
         }
 
+        if (this.silentGain) {
+            this.silentGain.disconnect();
+            this.silentGain = null;
+        }
+
         if (this.mediaStream) {
             this.mediaStream.getTracks().forEach(t => t.stop());
             this.mediaStream = null;
         }
 
         if (this.audioContext) {
-            this.audioContext.close();
+            await this.audioContext.close();
             this.audioContext = null;
         }
 
-        this.currentUtterance = [];
-        this.completedUtterances = [];
         this.preRoll = [];
-
+        this.currentUtterance = [];
         this.isSpeaking = false;
 
-        return Promise.resolve(null);
+        // completedUtterances behålls så att Live.razor
+        // kan hämta de sista inspelade yttrandena.
+
+        return true;
     },
 
     floatTo16BitWAV: function (samples, sampleRate) {
@@ -239,6 +319,7 @@ window.audioRecorder = {
         view.setUint32(4, 36 + samples.length * 2, true);
         this.writeString(view, 8, "WAVE");
         this.writeString(view, 12, "fmt ");
+
         view.setUint32(16, 16, true);
         view.setUint16(20, 1, true);
         view.setUint16(22, 1, true);
@@ -246,6 +327,7 @@ window.audioRecorder = {
         view.setUint32(28, sampleRate * 2, true);
         view.setUint16(32, 2, true);
         view.setUint16(34, 16, true);
+
         this.writeString(view, 36, "data");
         view.setUint32(40, samples.length * 2, true);
 

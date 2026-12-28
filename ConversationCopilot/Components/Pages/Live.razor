@@ -53,11 +53,11 @@
 
                     @if (Session.CurrentSuggestions.Any())
                     {
-                        <div class="d-grid gap-3">
+                        <div class="d-grid gap-2">
 
                             @foreach (var suggestion in Session.CurrentSuggestions.Take(3))
                             {
-                                <div class="p-3 border rounded bg-light fs-5">
+                                <div class="p-2 border rounded bg-light fs-6">
                                     @suggestion
                                 </div>
                             }
@@ -66,7 +66,7 @@
                     }
                     else
                     {
-                        <p class="text-muted mb-0">
+                        <p class="text-muted small mb-0">
                             Inga förslag just nu.
                             ConversationCopilot väntar på ett lämpligt tillfälle att hjälpa dig.
                         </p>
@@ -99,7 +99,7 @@
 
                                     <span class="@(goal.IsCompleted
                                           ? "text-decoration-line-through text-muted"
-                                          : "")">
+                                          : "text-secondary small")">
 
                                         @goal.Text
 
@@ -134,16 +134,16 @@
 
             @if (Session.TranscriptSegments.Any())
             {
-                @foreach (var segment in Session.TranscriptSegments.TakeLast(12))
+                @foreach (var segment in Session.TranscriptSegments.Take(12))
                 {
-                    <div class="small mb-2">
+                    <div class="small text-secondary mb-2">
                         @segment
                     </div>
                 }
             }
             else
             {
-                <span class="text-muted">
+                <span class="text-muted small">
                     Väntar på ljud...
                 </span>
             }
@@ -155,12 +155,13 @@
     {
         <div class="card mt-3">
 
-            <div class="card-header">
+            <div class="card-header text-secondary">
                 Din förberedda bakgrund
             </div>
 
             <div class="card-body">
-                <p class="small mb-0" style="white-space: pre-wrap;">
+                <p class="small text-secondary mb-0"
+                   style="white-space: pre-wrap;">
                     @Session.UserBackground
                 </p>
             </div>
@@ -172,9 +173,9 @@
 
 @code {
     private CancellationTokenSource? _cts;
+    private Task? _listenTask;
 
     private bool isBusy;
-
     private string statusMessage = "";
 
     private async Task ToggleListening()
@@ -194,20 +195,23 @@
 
             await InvokeAsync(StateHasChanged);
 
-            await JS.InvokeAsync<bool>("audioRecorder.start");
+            var started = await JS.InvokeAsync<bool>(
+                "audioRecorder.start");
+
+            if (!started)
+                throw new Exception("Ljudinspelningen kunde inte startas.");
 
             Session.IsListening = true;
-
             statusMessage = "Lyssnar";
 
             _cts?.Dispose();
             _cts = new CancellationTokenSource();
 
-            _ = ListenLoop(_cts.Token);
+            _listenTask = ListenLoop(_cts.Token);
         }
         catch (Exception ex)
         {
-            statusMessage = "Kunde inte starta: " + ex.Message;
+            statusMessage = "Kunde inte starta mikrofonen: " + ex.Message;
             Session.IsListening = false;
         }
         finally
@@ -221,13 +225,46 @@
     {
         try
         {
+            statusMessage = "Stoppar...";
+
+            // Stoppa först lyssningsloopen.
             _cts?.Cancel();
 
+            if (_listenTask != null)
+            {
+                try
+                {
+                    await _listenTask;
+                }
+                catch (OperationCanceledException)
+                {
+                    // Normal avbrytning.
+                }
+
+                _listenTask = null;
+            }
+
+            // Stoppa inspelningen. JS sparar då även
+            // ett eventuellt pågående yttrande.
             await JS.InvokeVoidAsync("audioRecorder.stop");
+
+            // Töm den sista ljudkön.
+            while (true)
+            {
+                var base64 = await JS.InvokeAsync<string?>(
+                    "audioRecorder.getCurrentChunk");
+
+                if (string.IsNullOrWhiteSpace(base64))
+                    break;
+
+                await ProcessAudioAsync(
+                    base64,
+                    CancellationToken.None);
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            // Mikrofonen kan redan vara stoppad.
+            statusMessage = "Fel vid stopp: " + ex.Message;
         }
         finally
         {
@@ -240,108 +277,102 @@
 
     private async Task ListenLoop(CancellationToken token)
     {
-        try
+        while (!token.IsCancellationRequested)
         {
-            await Task.Delay(4000, token);
-
-            while (!token.IsCancellationRequested)
+            try
             {
-                try
+                var base64 = await JS.InvokeAsync<string?>(
+                    "audioRecorder.getCurrentChunk");
+
+                if (string.IsNullOrWhiteSpace(base64))
                 {
-                    var base64 = await JS.InvokeAsync<string?>(
-                        "audioRecorder.getCurrentChunk");
-
-                    if (string.IsNullOrWhiteSpace(base64))
-                    {
-                        await Task.Delay(1000, token);
-                        continue;
-                    }
-
-                    var bytes = Convert.FromBase64String(base64);
-
-                    if (bytes.Length < 40000)
-                    {
-                        await Task.Delay(1000, token);
-                        continue;
-                    }
-
-                    statusMessage = "Transkriberar...";
-
-                    await InvokeAsync(StateHasChanged);
-
-                    using var stream = new MemoryStream(bytes);
-
-                    var text = await Whisper.TranscribeAsync(stream);
-
-                    text = CleanTranscript(text);
-
-                    if (!string.IsNullOrWhiteSpace(text))
-                    {
-                        var entry = $"[{DateTime.Now:HH:mm:ss}] {text}";
-
-                        Session.TranscriptSegments.Add(entry);
-
-                        if (Session.TranscriptSegments.Count > 30)
-                        {
-                            Session.TranscriptSegments.RemoveAt(0);
-                        }
-
-                        await InvokeAsync(StateHasChanged);
-
-                        statusMessage = "Analyserar samtalet...";
-
-                        await InvokeAsync(StateHasChanged);
-
-                        var goals = Session.Goals.Select(g =>
-                            $"{(g.IsCompleted ? "[Uppnått]" : "[Ej uppnått]")} {g.Text}"
-                        ).ToList();
-
-                        var recentTranscript = Session.TranscriptSegments
-                            .TakeLast(8)
-                            .ToList();
-
-                        var suggestions = await Ollama.GetSuggestionsAsync(
-                            recentTranscript,
-                            goals,
-                            Session.UserBackground,
-                            token);
-
-                        Session.CurrentSuggestions.Clear();
-
-                        foreach (var suggestion in suggestions.Take(3))
-                        {
-                            Session.CurrentSuggestions.Add(suggestion);
-                        }
-
-                        statusMessage = "Lyssnar";
-
-                        await InvokeAsync(StateHasChanged);
-                    }
-                    else
-                    {
-                        statusMessage = "Lyssnar";
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    statusMessage = "Fel: " + ex.Message;
-
-                    await InvokeAsync(StateHasChanged);
-
-                    await Task.Delay(3000, token);
+                    await Task.Delay(200, token);
+                    continue;
                 }
 
-                await Task.Delay(1000, token);
+                await ProcessAudioAsync(base64, token);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                statusMessage = "Ljudfel: " + ex.Message;
+
+                await InvokeAsync(StateHasChanged);
+
+                await Task.Delay(500, token);
             }
         }
-        catch (OperationCanceledException)
+    }
+
+    private async Task ProcessAudioAsync(
+        string base64,
+        CancellationToken token)
+    {
+        var bytes = Convert.FromBase64String(base64);
+
+        // WAV-filen måste åtminstone innehålla sin header
+        // och några ljuddata. Ingen gammal 40 000-bytegräns.
+        if (bytes.Length <= 44)
+            return;
+
+        statusMessage = "Transkriberar...";
+
+        await InvokeAsync(StateHasChanged);
+
+        using var stream = new MemoryStream(bytes);
+
+        var text = await Whisper.TranscribeAsync(stream);
+
+        text = CleanTranscript(text);
+
+        if (string.IsNullOrWhiteSpace(text))
+            return;
+
+        // Senaste transkriptionen först.
+        var entry = $"[{DateTime.Now:HH:mm:ss}] {text}";
+
+        Session.TranscriptSegments.Insert(0, entry);
+
+        if (Session.TranscriptSegments.Count > 30)
         {
-            // Normal avslutning av lyssningen.
+            Session.TranscriptSegments.RemoveAt(
+                Session.TranscriptSegments.Count - 1);
         }
+
+        await InvokeAsync(StateHasChanged);
+
+        statusMessage = "Analyserar samtalet...";
+
+        await InvokeAsync(StateHasChanged);
+
+        var goals = Session.Goals.Select(g =>
+            $"{(g.IsCompleted ? "[Uppnått]" : "[Ej uppnått]")} {g.Text}"
+        ).ToList();
+
+        var recentTranscript = Session.TranscriptSegments
+            .Take(8)
+            .Reverse()
+            .ToList();
+
+        var suggestions = await Ollama.GetSuggestionsAsync(
+            recentTranscript,
+            goals,
+            Session.UserBackground,
+            token);
+
+        Session.CurrentSuggestions.Clear();
+
+        foreach (var suggestion in suggestions.Take(3))
+        {
+            Session.CurrentSuggestions.Add(suggestion);
+        }
+
+        statusMessage = "Lyssnar";
+
+        await InvokeAsync(StateHasChanged);
     }
 
     private string CleanTranscript(string? text)
@@ -391,7 +422,9 @@
         await StopListening();
 
         _cts?.Dispose();
+        _cts = null;
 
-        await Whisper.DisposeAsync();
+        // Whisper är injicerad via DI.
+        // Vi ska inte själva disponera den här.
     }
 }

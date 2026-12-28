@@ -38,7 +38,7 @@
         </p>
 
         <textarea class="form-control"
-                  rows="5"
+                  rows="6"
                   @bind="goalsText"></textarea>
     </div>
 
@@ -54,18 +54,8 @@
         </p>
 
         <textarea class="form-control"
-                  rows="7"
-                  @bind="backgroundText"
-                  placeholder="Exempel:
-
-        Jag har arbetat med programmering och utveckling.
-        Jag har erfarenhet av C#, .NET och Blazor.
-        Jag tycker om problemlösning och att bygga praktiska lösningar.
-
-        Mina styrkor:
-        - Analytisk förmåga
-        - Självständigt arbete
-        - Problemlösning"></textarea>
+                  rows="15"
+                  @bind="backgroundText"></textarea>
     </div>
 
     <div class="alert alert-info small">
@@ -84,17 +74,38 @@
 
 @code {
     private string goalsText = """
-    Berätta om min bakgrund och erfarenhet
-    Visa att jag är motiverad
-    Ge konkreta och relevanta svar
-    Ställa genomtänkta frågor
-    Ta reda på nästa steg i rekryteringen
+    Presentera min tekniska erfarenhet på ett tydligt sätt
+    Visa min problemlösningsförmåga med konkreta exempel
+    Visa att jag kan arbeta självständigt och ta ansvar
+    Förklara varför jag är intresserad av tjänsten
+    Visa hur jag kan bidra till teamet
+    Ställa relevanta frågor om tjänsten och arbetsplatsen
     """;
 
-    private string backgroundText = "";
+    private string backgroundText = """
+    Jag är en erfaren programmerare med lång erfarenhet av mjukvaruutveckling.
+
+    Jag har arbetat med C#, .NET och webbutveckling. Jag har byggt applikationer med Blazor och ASP.NET Core.
+
+    Jag har även utvecklat egna projekt där jag själv ansvarat för planering, problemlösning, implementation och felsökning.
+
+    Ett av mina projekt är ConversationCopilot, en applikation som använder lokal AI och taligenkänning för att hjälpa människor under samtal.
+
+    Mina styrkor:
+    - Analytisk problemlösning.
+    - Självständigt arbete.
+    - Förmåga att lära mig ny teknik.
+    - Att förstå problem och omsätta dem till fungerande programvara.
+    - Att arbeta strukturerat och noggrant.
+
+    Jag tycker om att utveckla lösningar som löser verkliga problem. Jag är särskilt intresserad av AI och hur tekniken kan användas i praktiska applikationer.
+
+    Jag vill fortsätta utvecklas som utvecklare och bidra med min erfarenhet, problemlösningsförmåga och tekniska kompetens.
+    """;
 
     private bool CanStart =>
-        !string.IsNullOrWhiteSpace(goalsText);
+        !string.IsNullOrWhiteSpace(goalsText) &&
+        !string.IsNullOrWhiteSpace(backgroundText);
 
     private void StartConversation()
     {
